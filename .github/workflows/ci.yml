@@ -15,7 +15,7 @@ jobs:
           dotnet-version: '8.0.x'
       - name: Extension tests
         shell: pwsh
-        run: node --test extension/tests/lib.test.js
+        run: node --test extension/tests/lib.test.js extension/tests/upc-alert.test.js
       - name: Bridge syntax
         shell: pwsh
         run: node --check extension/print-bridge/server.js
