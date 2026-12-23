@@ -59,10 +59,15 @@ public sealed class PrinterProbeService
             return (false, "No printer IP");
         }
 
+        System.Net.Sockets.TcpClient? client = null;
+        Task? connectTask = null;
         try
         {
-            using var client = new System.Net.Sockets.TcpClient();
-            using var connectTask = client.ConnectAsync(ip, port);
+            client = new System.Net.Sockets.TcpClient();
+            // Do not wrap the connect Task in `using`. Task.Dispose throws
+            // InvalidOperationException unless the task has already completed,
+            // which hid the timeout below when the printer IP was unreachable.
+            connectTask = client.ConnectAsync(ip, port);
             var completed = await Task.WhenAny(connectTask, Task.Delay(3000, ct));
             if (completed != connectTask)
             {
@@ -75,6 +80,23 @@ public sealed class PrinterProbeService
         catch (Exception ex)
         {
             return (false, ex.Message);
+        }
+        finally
+        {
+            // Dispose the socket first so an in-flight connect is aborted, then
+            // observe the connect task so a late fault is not unobserved.
+            client?.Dispose();
+            if (connectTask is not null)
+            {
+                try
+                {
+                    await connectTask;
+                }
+                catch
+                {
+                    // Already reported above, or the connect was aborted after timeout.
+                }
+            }
         }
     }
 }
