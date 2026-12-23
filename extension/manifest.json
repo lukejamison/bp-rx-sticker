@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "BP RX Sticker — OneScan Bridge",
-  "version": "0.4.18",
+  "version": "0.4.19",
   "description": "On SSCC Scan In only: one barcode scan prints one invoice label.",
   "options_page": "options/options.html",
   "permissions": ["storage", "tabs"],
@@ -25,6 +25,7 @@
         "lib/zpl.js",
         "content/print.js",
         "content/onescan-ui.js",
+        "content/upc-alert.js",
         "content/onescan.js"
       ],
       "css": ["content/toast.css", "content/onescan-ui.css"],
