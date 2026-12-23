@@ -1,5 +1,4 @@
 (function () {
-  const UPC_NOT_ALLOWED_TEXT = 'UPCs are not allowed in this page';
   const dismissed = new WeakSet();
   let observer = null;
   let retryTimer = null;
@@ -17,19 +16,26 @@
       .trim();
   }
 
-  function isUpcNotAllowedAlertText(text) {
-    return normalizeAlertText(text) === UPC_NOT_ALLOWED_TEXT;
+  function footerButtons(modal) {
+    return [...(modal.querySelectorAll?.('.modal-footer button') || [])];
   }
 
-  function findUpcNotAllowedOkButton(modal) {
+  function findDismissibleAlertOkButton(modal) {
     if (!modal || modal.nodeType !== Node.ELEMENT_NODE) return null;
 
     const body = modal.querySelector('.bootbox-body');
-    if (!body || !isUpcNotAllowedAlertText(body.textContent)) return null;
+    if (!body || !normalizeAlertText(body.textContent)) return null;
+
+    // Confirm / prompt dialogs have Cancel (or more than one action). Leave
+    // those for a person. Informational alerts only have OK.
+    if (modal.querySelector('.modal-footer button[data-bb-handler="cancel"]')) return null;
+
+    const buttons = footerButtons(modal);
+    if (buttons.length !== 1) return null;
 
     return (
       modal.querySelector('.modal-footer button[data-bb-handler="ok"]') ||
-      modal.querySelector('.modal-footer button.btn.btn-primary')
+      (buttons[0].classList?.contains('btn-primary') ? buttons[0] : null)
     );
   }
 
@@ -44,21 +50,19 @@
     return modals;
   }
 
-  function dismissUpcNotAllowedAlerts(root = document) {
+  function dismissOneScanAlerts(root = document) {
     if (!isTargetPage()) return 0;
 
     let dismissedCount = 0;
     collectBootboxModals(root).forEach((modal) => {
       if (dismissed.has(modal)) return;
 
-      const body = modal.querySelector('.bootbox-body');
-      if (!body || !isUpcNotAllowedAlertText(body.textContent)) return;
-
-      const okButton = findUpcNotAllowedOkButton(modal);
+      const okButton = findDismissibleAlertOkButton(modal);
       if (!okButton) return;
 
+      const text = normalizeAlertText(modal.querySelector('.bootbox-body')?.textContent);
       dismissed.add(modal);
-      BP_RX.log('Auto-dismissing OneScan alert', { text: UPC_NOT_ALLOWED_TEXT });
+      BP_RX.log('Auto-dismissing OneScan alert', { text });
       okButton.click();
       dismissedCount += 1;
 
@@ -67,9 +71,9 @@
       clearTimeout(retryTimer);
       retryTimer = setTimeout(() => {
         if (!modal.isConnected) return;
-        const retryButton = findUpcNotAllowedOkButton(modal);
+        const retryButton = findDismissibleAlertOkButton(modal);
         if (!retryButton) return;
-        BP_RX.log('Retrying OneScan UPC alert dismiss');
+        BP_RX.log('Retrying OneScan alert dismiss', { text });
         retryButton.click();
       }, 300);
     });
@@ -90,7 +94,7 @@
       return;
     }
 
-    dismissUpcNotAllowedAlerts(document);
+    dismissOneScanAlerts(document);
 
     if (observer || !document.body) return;
 
@@ -98,7 +102,7 @@
       if (!isTargetPage()) return;
       for (const mutation of mutations) {
         if (mutation.type === 'characterData' || mutation.type === 'childList') {
-          dismissUpcNotAllowedAlerts(document);
+          dismissOneScanAlerts(document);
           return;
         }
       }
@@ -118,11 +122,12 @@
 
   // Exposed for unit tests and the local fixture page.
   globalThis.BP_RX_UPC_ALERT = {
-    UPC_NOT_ALLOWED_TEXT,
     normalizeAlertText,
-    isUpcNotAllowedAlertText,
-    findUpcNotAllowedOkButton,
-    dismissUpcNotAllowedAlerts,
+    findDismissibleAlertOkButton,
+    dismissOneScanAlerts,
+    // Kept so older fixture pages and tests can still call the previous names.
+    findUpcNotAllowedOkButton: findDismissibleAlertOkButton,
+    dismissUpcNotAllowedAlerts: dismissOneScanAlerts,
   };
 
   if (typeof document !== 'undefined' && typeof location !== 'undefined') {

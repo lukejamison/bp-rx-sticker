@@ -21,8 +21,12 @@ function matchesSelector(el, selector) {
       return el.classList.contains('bootbox') && (el.classList.contains('modal') || el.classList.contains('bootbox-alert'));
     }
     if (sel === '.bootbox-body') return el.classList.contains('bootbox-body');
+    if (sel === '.modal-footer button') return el.tagName === 'BUTTON';
     if (sel === '.modal-footer button[data-bb-handler="ok"]') {
       return el.tagName === 'BUTTON' && el.getAttribute('data-bb-handler') === 'ok';
+    }
+    if (sel === '.modal-footer button[data-bb-handler="cancel"]') {
+      return el.tagName === 'BUTTON' && el.getAttribute('data-bb-handler') === 'cancel';
     }
     if (sel === '.modal-footer button.btn.btn-primary') {
       return el.tagName === 'BUTTON' && el.classList.contains('btn') && el.classList.contains('btn-primary');
@@ -58,22 +62,22 @@ function createElement(tagName, { classNames = [], attrs = {}, text = '' } = {})
       return this.querySelectorAll(selector)[0] || null;
     },
     querySelectorAll(selector) {
+      if (selector.startsWith('.modal-footer ')) {
+        const footer =
+          this.children.find((child) => child.classList.contains('modal-footer')) ||
+          findDescendant(this, (node) => node.classList.contains('modal-footer'));
+        if (!footer) return [];
+        return footer.children.filter((child) => matchesSelector(child, selector));
+      }
+
       const found = [];
       const visit = (node) => {
         node.children.forEach((child) => {
-          if (matchesSelector(child, selector) || selectorHasDescendantMatch(child, selector)) {
-            if (matchesSelector(child, selector)) found.push(child);
-          }
+          if (matchesSelector(child, selector)) found.push(child);
           visit(child);
         });
       };
       visit(this);
-      if (selector.startsWith('.modal-footer ')) {
-        const footer = this.children.find((child) => child.classList.contains('modal-footer'))
-          || findDescendant(this, (node) => node.classList.contains('modal-footer'));
-        if (!footer) return [];
-        return footer.children.filter((child) => matchesSelector(child, selector));
-      }
       return found;
     },
     click() {
@@ -92,12 +96,12 @@ function findDescendant(root, predicate) {
   return null;
 }
 
-function selectorHasDescendantMatch() {
-  return false;
-}
-
-function buildAlertModal(text) {
-  const modal = createElement('div', { classNames: ['bootbox', 'modal', 'fade', 'bootbox-alert', 'in'] });
+function buildAlertModal(text, { confirm = false } = {}) {
+  const modal = createElement('div', {
+    classNames: confirm
+      ? ['bootbox', 'modal', 'fade', 'bootbox-confirm', 'in']
+      : ['bootbox', 'modal', 'fade', 'bootbox-alert', 'in'],
+  });
   const dialog = createElement('div', { classNames: ['modal-dialog'] });
   const content = createElement('div', { classNames: ['modal-content'] });
   const bodyWrap = createElement('div', { classNames: ['modal-body'] });
@@ -105,11 +109,20 @@ function buildAlertModal(text) {
   const footer = createElement('div', { classNames: ['modal-footer'] });
   const ok = createElement('button', {
     classNames: ['btn', 'btn-primary'],
-    attrs: { 'data-bb-handler': 'ok', type: 'button' },
-    text: 'OK',
+    attrs: { 'data-bb-handler': confirm ? 'confirm' : 'ok', type: 'button' },
+    text: confirm ? 'Confirm' : 'OK',
   });
 
   bodyWrap.appendChild(body);
+  if (confirm) {
+    const cancel = createElement('button', {
+      classNames: ['btn', 'btn-default'],
+      attrs: { 'data-bb-handler': 'cancel', type: 'button' },
+      text: 'Cancel',
+    });
+    footer.appendChild(cancel);
+    modal.cancelButton = cancel;
+  }
   footer.appendChild(ok);
   content.appendChild(bodyWrap);
   content.appendChild(footer);
@@ -161,39 +174,57 @@ function loadHelper({ hash = '#/ssccScanIn', hostname = 'onescan.lspedia.com' } 
   return { api: context.BP_RX_UPC_ALERT, document, body };
 }
 
-test('recognizes the OneScan UPC rejection text', () => {
+test('normalizes Bootbox alert text', () => {
   const { api } = loadHelper();
-  assert.equal(api.isUpcNotAllowedAlertText('UPCs are not allowed in this page'), true);
-  assert.equal(api.isUpcNotAllowedAlertText('  UPCs are not allowed in this page\n'), true);
-  assert.equal(api.isUpcNotAllowedAlertText('SSCCs are not allowed in this page'), false);
-  assert.equal(api.isUpcNotAllowedAlertText(''), false);
+  assert.equal(api.normalizeAlertText('  UPCs are not allowed in this page\n'), 'UPCs are not allowed in this page');
+  assert.equal(api.normalizeAlertText(''), '');
 });
 
-test('clicks OK only after the UPC rejection text is present', () => {
+test('clicks OK on the UPC rejection alert', () => {
   const { api, body } = loadHelper();
   const modal = buildAlertModal('UPCs are not allowed in this page');
   body.appendChild(modal);
 
-  assert.equal(api.findUpcNotAllowedOkButton(modal), modal.okButton);
-  assert.equal(api.dismissUpcNotAllowedAlerts(body), 1);
+  assert.equal(api.findDismissibleAlertOkButton(modal), modal.okButton);
+  assert.equal(api.dismissOneScanAlerts(body), 1);
   assert.equal(modal.okButton.clicks, 1);
 });
 
-test('does not dismiss a different Bootbox alert', () => {
+test('clicks OK on other informational OneScan alerts', () => {
   const { api, body } = loadHelper();
-  const modal = buildAlertModal('Are you sure you want to continue?');
+  const modal = buildAlertModal('This GTIN was already scanned');
   body.appendChild(modal);
 
-  assert.equal(api.findUpcNotAllowedOkButton(modal), null);
-  assert.equal(api.dismissUpcNotAllowedAlerts(body), 0);
+  assert.equal(api.findDismissibleAlertOkButton(modal), modal.okButton);
+  assert.equal(api.dismissOneScanAlerts(body), 1);
+  assert.equal(modal.okButton.clicks, 1);
+});
+
+test('does not dismiss a confirm dialog with Cancel', () => {
+  const { api, body } = loadHelper();
+  const modal = buildAlertModal('Are you sure you want to continue?', { confirm: true });
+  body.appendChild(modal);
+
+  assert.equal(api.findDismissibleAlertOkButton(modal), null);
+  assert.equal(api.dismissOneScanAlerts(body), 0);
+  assert.equal(modal.okButton.clicks, 0);
+  assert.equal(modal.cancelButton.clicks, 0);
+});
+
+test('does not dismiss an empty Bootbox alert', () => {
+  const { api, body } = loadHelper();
+  const modal = buildAlertModal('   ');
+  body.appendChild(modal);
+
+  assert.equal(api.dismissOneScanAlerts(body), 0);
   assert.equal(modal.okButton.clicks, 0);
 });
 
-test('does not dismiss the UPC alert off the SSCC Scan In page', () => {
+test('does not dismiss alerts off the SSCC Scan In page', () => {
   const { api, body } = loadHelper({ hash: '#/dashboard' });
-  const modal = buildAlertModal('UPCs are not allowed in this page');
+  const modal = buildAlertModal('This GTIN was already scanned');
   body.appendChild(modal);
 
-  assert.equal(api.dismissUpcNotAllowedAlerts(body), 0);
+  assert.equal(api.dismissOneScanAlerts(body), 0);
   assert.equal(modal.okButton.clicks, 0);
 });
